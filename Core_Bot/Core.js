@@ -145,8 +145,8 @@ window.initBabonLogic = function (namagroup19, Comment19, comment19) {
     let adminList = [];
     var SCRIPT_NAME = Comment19
     let isAdminListReady = false; // Flag penanda kesiapan data
-    var refresh = 2000; // Interval wajar (2 detik) agar tidak memicu deteksi spam refresh
-    var refreshNonUser = 2000;
+    var refresh = 500; // Interval wajar (2 detik) agar tidak memicu deteksi spam refresh
+    var refreshNonUser = 500;
     let commentDone = false; // Flag untuk menghentikan aksi jika bot sudah selesai bertugas
     let lastRefreshFeedState = "20"; // Menyimpan ID postingan terakhir untuk mendeteksi perubahan feed
     let lastObservedUrl = location.href;
@@ -656,7 +656,7 @@ window.initBabonLogic = function (namagroup19, Comment19, comment19) {
         }
         const _startX = Math.round((window.innerWidth / 2) + (Math.random() * 40 - 20));
         const _startY = 140 + Math.floor(Math.random() * 35);
-        const _steps = 14 + Math.floor(Math.random() * 9);
+        const _steps = 8 + Math.floor(Math.random() * 4);
         const _distance = distance + Math.floor(Math.random() * 80 - 40);
         const _identifier = Date.now() % 100000;
 
@@ -695,13 +695,13 @@ window.initBabonLogic = function (namagroup19, Comment19, comment19) {
             document.dispatchEvent(createTouchEvent('touchmove', _curX, _currentY));
 
             if (_currentStep < _steps) {
-                setTimeout(stepLoop, 18 + Math.floor(Math.random() * 12));
+                setTimeout(stepLoop, 10 + Math.floor(Math.random() * 7));
             } else {
                 setTimeout(() => {
                     document.dispatchEvent(createTouchEvent('touchend', _curX, _currentY));
                     ceksimulasi = false;
                     console.log("✅ Pull-to-Refresh Natural Selesai.");
-                }, 20 + Math.floor(Math.random() * 20));
+                }, 12 + Math.floor(Math.random() * 12));
             }
         };
 
@@ -1152,7 +1152,7 @@ window.initBabonLogic = function (namagroup19, Comment19, comment19) {
     }
 
     const LOCAL_MONITOR_URLS = [
-        "http://localhost:3001/api/data",
+        "http://localhost:3000/api/data",
         "http://localhost:3001/api/data"
     ];
     const REMOTE_MONITOR_FALLBACK_URL = "http://103.250.10.250:3001/api/data";
