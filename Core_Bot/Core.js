@@ -139,14 +139,18 @@ window.initBabonLogic = function (namagroup19, Comment19, comment19) {
     var nama_FB_Global = "Unknown"
     var keyword = ["●HONGKONG●", "ROM", "P4S4RAN", "P4S4RAN SGP", "PASARAN SDY", "T-BAK", "ROOM", "R**M", "𝗥𝗢𝗢𝗠", "LOMBA", "𝗟𝗢𝗠𝗕𝗔", "𝐋𝐎𝗠𝗕𝐀", "LIMBA", "ROM", "R00M", "login", "𝐑𝐎𝐎𝐌", "nemo", "l0mb4", "lomb4", "l0mba", "𝗥𝟬𝟬𝗠", "𝗟𝟬𝗠𝗕𝗔", "𝘙𝘖𝘖𝘔", "hatori", "klikh4tori001", "🅻🅾🅼🅱🅰"]
     var Backlist = ["pemenang lomba", "rekap", "natidulu", "room lomba freebet", "result", "juara lomba", "r3k4p", "r3kap", "rek4p", "undang"]
+    const keywordLower = keyword.map(k => k.toLowerCase());
+    const backlistLower = Backlist.map(b => b.toLowerCase());
+    const MIN_BARU_RX = /\b(?:[0-9]|1[0-5])\s*menit\b/;
     var URLADMIN = "http://127.0.0.1:8080/Admin_group_Baru.json";
     var TELEGRAM_TOKEN = '8841941027:-qJTrFa4';
     var TELEGRAM_CHAT_ID = '-1002717306025';
     let adminList = [];
+    let cleanedAdminList = [];
     var SCRIPT_NAME = Comment19
     let isAdminListReady = false; // Flag penanda kesiapan data
-    var refresh = 500; // Interval wajar (2 detik) agar tidak memicu deteksi spam refresh
-    var refreshNonUser = 500;
+    var refresh = 280; // Interval cepat & bervariasi (~280-360ms) agar responsif tapi tetap wajar
+    var refreshNonUser = 280;
     let commentDone = false; // Flag untuk menghentikan aksi jika bot sudah selesai bertugas
     let lastRefreshFeedState = "20"; // Menyimpan ID postingan terakhir untuk mendeteksi perubahan feed
     let lastObservedUrl = location.href;
@@ -193,35 +197,26 @@ window.initBabonLogic = function (namagroup19, Comment19, comment19) {
     let myObservere = null;
     let masterObserver = null;
     var obs3 = false;
+    let masterCheckScheduled = false;
+    let lastLogoutCheckTs = 0;
     function initMasterObserver() {
         if (obs3) return;
         obs3 = true;
         if (masterObserver) return;
 
         masterObserver = new MutationObserver((mutations) => {
-            // 1. Logika Dialog (Selalu cek state elemen saat ini)
-            const dialog = document.querySelector('[role="dialog"]');
-            const presentation = document.querySelector('[role="presentation"]');
-            const dialogVscroller = document.querySelector(".dialog-vscroller");
-
-            sedangKlikUrutkan = !!(presentation || dialogVscroller);
-            sedangProses = !!dialog;
-
-            // 2. Logika Mutasi Nodes
+            // 1. Cek Aktivitas Terbaru saja di jalur cepat
             let needCheckMasalah = false;
             for (const mutation of mutations) {
                 for (const node of mutation.addedNodes) {
-                    // Jangan skip node tipe 3 (Text) karena Facebook mungkin hanya menambah Text Node
                     if (node.nodeType !== 1 && node.nodeType !== 3) continue;
-
                     needCheckMasalah = true;
 
-                    // Cek Aktivitas Terbaru (Hanya di halaman grup)
                     if (!commentDone && cekurlutama.includes("group")) {
                         const text = node.textContent || "";
                         if (text.includes("Aktivitas terbaru") || text.includes("Aktivitas terkini")) {
-                            const tombol = node.querySelectorAll("[role='button']");
-                            if (tombol.length >= 2) {
+                            const tombol = node.querySelectorAll?.("[role='button']");
+                            if (tombol && tombol.length >= 2) {
                                 tombol.forEach(btn => {
                                     if (countA < 3) {
                                         if (btn.textContent.includes("Postingan baru")) {
@@ -234,7 +229,7 @@ window.initBabonLogic = function (namagroup19, Comment19, comment19) {
                                                 btn.click();
                                                 countA = 0;
                                             }
-                                        }, 100);
+                                        }, 25);
                                     }
                                 });
                             }
@@ -243,11 +238,24 @@ window.initBabonLogic = function (namagroup19, Comment19, comment19) {
                 }
             }
 
-            // Panggil cek masalah HANYA 1 kali per batch mutasi (bukan per node) untuk hemat CPU
-            if (needCheckMasalah) {
-                cekMasalah();
-                cekMasalah2();
-                cekLogout();
+            // Defer pengecekan dialog/masalah agar tidak menyela prioritas BOTMODE() & komentari()
+            if (needCheckMasalah && !masterCheckScheduled) {
+                masterCheckScheduled = true;
+                setTimeout(() => {
+                    masterCheckScheduled = false;
+                    const dialog = document.querySelector('[role="dialog"]');
+                    const presentation = document.querySelector('[role="presentation"]');
+                    const dialogVscroller = document.querySelector(".dialog-vscroller");
+                    sedangKlikUrutkan = !!(presentation || dialogVscroller);
+                    sedangProses = !!dialog;
+                    cekMasalah();
+                    cekMasalah2();
+                    const nowTs = Date.now();
+                    if (nowTs - lastLogoutCheckTs > 2000) {
+                        lastLogoutCheckTs = nowTs;
+                        cekLogout();
+                    }
+                }, 0);
             }
         });
 
@@ -493,9 +501,14 @@ window.initBabonLogic = function (namagroup19, Comment19, comment19) {
         return null;
     }
 
+    let cachedRefreshBtns = {};
     function klikTombolByText(teks) {
-        const tombol = Array.from(document.querySelectorAll('[role="button"], [tabindex="0"]'))
-            .find(el => el.textContent.trim() === teks);
+        let tombol = cachedRefreshBtns[teks];
+        if (!tombol || !tombol.isConnected || tombol.textContent.trim() !== teks) {
+            tombol = Array.from(document.querySelectorAll('[role="button"], [tabindex="0"]'))
+                .find(el => el.textContent.trim() === teks);
+            if (tombol) cachedRefreshBtns[teks] = tombol;
+        }
         if (tombol) {
             currentFeedState = tombol.getAttribute("data-action-id")
             if (lastRefreshFeedState == currentFeedState) return;
@@ -505,6 +518,32 @@ window.initBabonLogic = function (namagroup19, Comment19, comment19) {
             return true;
         }
         return false;
+    }
+
+    function klikTombolRefreshBatch(ikonList) {
+        if (skiper || document.querySelector(".loading-overlay")) return;
+        for (const teks of ikonList) {
+            const cached = cachedRefreshBtns[teks];
+            if (cached && cached.isConnected && cached.textContent.trim() === teks) {
+                currentFeedState = cached.getAttribute("data-action-id");
+                if (lastRefreshFeedState == currentFeedState) return;
+                cached.click();
+                lastRefreshFeedState = currentFeedState;
+                return;
+            }
+        }
+        const candidates = document.querySelectorAll('[role="button"], [tabindex="0"]');
+        for (const el of candidates) {
+            const txt = el.textContent.trim();
+            if (ikonList.includes(txt)) {
+                cachedRefreshBtns[txt] = el;
+                currentFeedState = el.getAttribute("data-action-id");
+                if (lastRefreshFeedState == currentFeedState) return;
+                el.click();
+                lastRefreshFeedState = currentFeedState;
+                return;
+            }
+        }
     }
 
     function normalizeToBasicLatin(str) {
@@ -542,6 +581,7 @@ window.initBabonLogic = function (namagroup19, Comment19, comment19) {
                         }
 
                         isAdminListReady = true; // Set ke true setelah data berhasil diolah
+                        cleanedAdminList = adminList.map(a => cleanName(a)).filter(Boolean);
                         console.log("%c👥 Daftar Admin Berhasil Dimuat:", "color: #fffa77; font-weight: bold;", adminList);
                         resolve(adminList); // ✅ resolve setelah data siap
                     } catch (e) {
@@ -563,62 +603,55 @@ window.initBabonLogic = function (namagroup19, Comment19, comment19) {
 
 
     function parsePost(artikels) {
+        const texts = artikels.textContent || "";
+        if (!texts) return false;
+        if (!(texts.includes("Baru") || MIN_BARU_RX.test(texts))) return false;
 
+        const lowerText = texts.toLowerCase();
+        if (!CekKeyword(lowerText)) return false;
+        if (CekBacklist(lowerText)) return false;
 
-        const postingan = artikels.textContent || "";
-        const texts = postingan
         const namafb = artikels.getElementsByTagName("span")[0];
-        const author = namafb?.textContent?.toLowerCase() || "";
+        const author = namafb?.textContent || "";
         const isadminer = artikels.querySelector("[data-focusable]");
         const adminText = isadminer?.textContent?.toLowerCase() || "";
-        const isBaru = texts.includes("Baru saja") || texts.includes("Baru");
-        const isMenit = /\b(?:[0-9]|1[0-5])\s*menit\b/.test(texts);
-
-
         const isAdmins = isAdminFast(author) || adminText.includes("admin") || adminText.includes("moderator");
         if (!isAdmins) return false;
-        if (!(isBaru || isMenit)) return false;
-        if (CekBacklist(postingan.toLowerCase())) {
-            return false;
-        }
-        if (!CekKeyword(postingan.toLowerCase())) return false;
+
         window.focus();
         return true;
     }
 
 
     function parsePost2(artikels) {
+        const texts = artikels.textContent || "";
+        if (!texts) return false;
+        if (!(texts.includes("Baru") || MIN_BARU_RX.test(texts))) return false;
 
-        const postingan = artikels.textContent || "";
-        const texts = postingan
-        const isBaru = texts.includes("Baru saja") || texts.includes("Baru");
-        const isMenit = /\b(?:[0-9]|1[0-5])\s*menit\b/.test(texts);
-
-        if (!(isBaru || isMenit)) return false;
-        if (CekBacklist(postingan.toLowerCase())) {
+        const lowerText = texts.toLowerCase();
+        if (CekBacklist(lowerText)) {
             console.log("❌ ada Backlist")
             return false;
         }
-        if (!CekKeyword(postingan.toLowerCase())) return false;
+        if (!CekKeyword(lowerText)) return false;
 
+        window.focus();
         return true;
     }
 
 
-    function CekBacklist(postinganBL) {
-        for (const DataBacklist of Backlist) {
-            const kata = DataBacklist.toLowerCase()
-            if (postinganBL.toLowerCase().includes(kata)) {
+    function CekBacklist(lowerText) {
+        for (let i = 0; i < backlistLower.length; i++) {
+            if (lowerText.includes(backlistLower[i])) {
                 return true;
             }
         }
         return false;
     }
 
-    function CekKeyword(postingan) {
-        for (const DataKeyword of keyword) {
-            const kata = DataKeyword.toLowerCase()
-            if (postingan.toLowerCase().includes(kata)) {
+    function CekKeyword(lowerText) {
+        for (let i = 0; i < keywordLower.length; i++) {
+            if (lowerText.includes(keywordLower[i])) {
                 return true;
             }
         }
@@ -637,7 +670,14 @@ window.initBabonLogic = function (namagroup19, Comment19, comment19) {
 
 
     function isAdminFast(name) {
+        if (!name) return false;
         const cleanedName = cleanName(name);
+        if (cleanedAdminList.length > 0) {
+            for (let i = 0; i < cleanedAdminList.length; i++) {
+                if (cleanedName.includes(cleanedAdminList[i])) return true;
+            }
+            return false;
+        }
         return adminList.some(a => cleanedName.includes(cleanName(a)));
     }
 
@@ -656,8 +696,8 @@ window.initBabonLogic = function (namagroup19, Comment19, comment19) {
         }
         const _startX = Math.round((window.innerWidth / 2) + (Math.random() * 40 - 20));
         const _startY = 140 + Math.floor(Math.random() * 35);
-        const _steps = 8 + Math.floor(Math.random() * 4);
-        const _distance = distance + Math.floor(Math.random() * 80 - 40);
+        const _steps = 4 + Math.floor(Math.random() * 2);
+        const _distance = distance + Math.floor(Math.random() * 60 - 30);
         const _identifier = Date.now() % 100000;
 
         const createTouchEvent = (type, x, y) => {
@@ -695,17 +735,17 @@ window.initBabonLogic = function (namagroup19, Comment19, comment19) {
             document.dispatchEvent(createTouchEvent('touchmove', _curX, _currentY));
 
             if (_currentStep < _steps) {
-                setTimeout(stepLoop, 10 + Math.floor(Math.random() * 7));
+                setTimeout(stepLoop, 3 + Math.floor(Math.random() * 4));
             } else {
                 setTimeout(() => {
                     document.dispatchEvent(createTouchEvent('touchend', _curX, _currentY));
                     ceksimulasi = false;
                     console.log("✅ Pull-to-Refresh Natural Selesai.");
-                }, 12 + Math.floor(Math.random() * 12));
+                }, 4 + Math.floor(Math.random() * 4));
             }
         };
 
-        setTimeout(stepLoop, 18 + Math.floor(Math.random() * 12));
+        setTimeout(stepLoop, 4 + Math.floor(Math.random() * 5));
     }
 
 
@@ -718,53 +758,53 @@ window.initBabonLogic = function (namagroup19, Comment19, comment19) {
         if (obs4) return;
         obs4 = true;
         if (skiper) return;
-        var TXT_SELA = ".multi-line-floating-textbox, .internal-input";
-        var timble = false;
         if (!botObserver) {
-            botObserver = new MutationObserver(async (mutationsList) => {
+            const isUserPage = cekurlutama.includes("user");
+            botObserver = new MutationObserver((mutationsList) => {
+                if (commentDone || skiper) return;
 
-                for (const mutation of mutationsList) {
-                    for (const node of mutation.addedNodes) {
-                        document.title = "Done"
-
-                        const descendants = document.querySelectorAll?.('[data-tracking-duration-id]');
-
-                        // Deteksi nama akun hanya jika belum terisi
-                        if (document.querySelectorAll('[aria-label="Lain kali"]')[0]) {
-                            document.querySelectorAll('[aria-label="Lain kali"]')[0].click();
+                let hasElementAdded = false;
+                for (let m = 0; m < mutationsList.length; m++) {
+                    const added = mutationsList[m].addedNodes;
+                    for (let n = 0; n < added.length; n++) {
+                        if (added[n].nodeType === 1) {
+                            hasElementAdded = true;
+                            break;
                         }
-                        if (!descendants || commentDone) return;
+                    }
+                    if (hasElementAdded) break;
+                }
+                if (!hasElementAdded) return;
 
-                        if (node.nodeType !== 1) continue;
-                        if (descendants) {
-                            for (let i = 0, len = descendants.length; i < len; i++) {
-                                var el = descendants[i]
-                                if (commentDone) return;
-                                const isUserPage = cekurlutama.includes("user");
-                                const isValid = isUserPage ? parsePost2(el) : parsePost(el);
-                                const textComponents = el.querySelectorAll('[data-type="text"]');
-                                if (isValid) {
-                                    // Cek apakah tab ini yang pertama kali mendeteksi (< 0.1ms)
-                                    if (!isWinnerTab()) {
-                                        commentDone = true; // Matikan observer di tab ini
-                                        location.href = "about:blank"; // Buang tab ini
-                                        return; // Hentikan eksekusi secepat kilat
-                                    }
-                                    skiper = true;
-                                    if (textComponents.length > 0) {
-                                        const target = textComponents[textComponents.length - 1];
-                                        if (target) {
-                                            // Spam klik 3 kali secara instan dengan event mouse lengkap agar trigger lebih pasti
-                                            skiper = true;
-                                            target.click();
-                                            console.time("Data Ditemukan Sampai Prosess")
-                                        }
-                                    }
-                                    return;
-                                }
+                const lainKali = document.querySelector('[aria-label="Lain kali"]');
+                if (lainKali) lainKali.click();
+
+                const descendants = document.querySelectorAll('[data-tracking-duration-id]');
+                if (!descendants || descendants.length === 0) return;
+
+                for (let i = 0, len = descendants.length; i < len; i++) {
+                    const el = descendants[i];
+                    if (commentDone || skiper) return;
+                    const isValid = isUserPage ? parsePost2(el) : parsePost(el);
+                    if (isValid) {
+                        // Cek apakah tab ini yang pertama kali mendeteksi (< 0.1ms)
+                        if (!isWinnerTab()) {
+                            commentDone = true; // Matikan observer di tab ini
+                            location.href = "about:blank"; // Buang tab ini
+                            return; // Hentikan eksekusi secepat kilat
+                        }
+                        document.title = "Done";
+                        skiper = true;
+                        const textComponents = el.querySelectorAll('[data-type="text"]');
+                        if (textComponents.length > 0) {
+                            const target = textComponents[textComponents.length - 1];
+                            if (target) {
+                                target.click();
+                                trySubmitComment();
+                                console.time("Data Ditemukan Sampai Prosess");
                             }
                         }
-
+                        return;
                     }
                 }
             });
@@ -812,6 +852,52 @@ window.initBabonLogic = function (namagroup19, Comment19, comment19) {
         });
 
     }
+    function trySubmitComment() {
+        if (commentDone || !commentToPost) return false;
+        const textarea = document.getElementsByClassName("multi-line-floating-textbox")[0] || document.querySelector(".internal-input");
+        const sendBtn = document.getElementsByClassName("textbox-submit-button")[0] || document.querySelector("[aria-label='Posting komentar']");
+        if (!textarea || !sendBtn) return false;
+
+        commentDone = true;
+        console.time("Kirim Komentar");
+        textarea.focus();
+        if (nativeSetter) nativeSetter.call(textarea, commentToPost);
+        else textarea.value = commentToPost;
+        sendBtn.disabled = false;
+        sendBtn.dispatchEvent(mDown);
+        sendBtn.click();
+        console.timeEnd("Kirim Komentar");
+        console.timeEnd("Data Ditemukan Sampai Prosess");
+
+        if (myObservere) { myObservere.disconnect(); myObservere = null; }
+        if (botObserver) botObserver.disconnect();
+
+        setTimeout(() => {
+            if (ToastProfile === "") {
+                const toast = document.querySelector(".chrome-toast-profile") || document.querySelector(".toast-profile-selector");
+                if (toast && toast.textContent) ToastProfile = toast.textContent.trim();
+            }
+
+            // Kirim status "Komentari" DULU sebelum handlePostSuccess agar langsung tercatat di /activity
+            kirimDataKeLokal({
+                "type": "Online",
+                "profile": ToastProfile,
+                "account": {
+                    [SCRIPT_NAME]: nama_FB_Global
+                },
+                "group": grouptToPost,
+                "models": "Komentari",
+                "pasar": pasar
+            });
+
+            Blockafter();
+            window.focus();
+            handlePostSuccess();
+        }, 0);
+
+        return true;
+    }
+
     var obs5 = false;
     function komentari() {
         if (obs5) return;
@@ -823,9 +909,10 @@ window.initBabonLogic = function (namagroup19, Comment19, comment19) {
                 if (commentDone) return;
 
                 let hasNewNodes = false;
-                for (const mutation of mutations) {
-                    for (const node of mutation.addedNodes) {
-                        if (node.nodeType === 1) {
+                for (let m = 0; m < mutations.length; m++) {
+                    const added = mutations[m].addedNodes;
+                    for (let n = 0; n < added.length; n++) {
+                        if (added[n].nodeType === 1) {
                             hasNewNodes = true;
                             break;
                         }
@@ -834,44 +921,7 @@ window.initBabonLogic = function (namagroup19, Comment19, comment19) {
                 }
 
                 if (hasNewNodes) {
-                    const textarea = document.querySelector(TXT_SEL);
-                    const sendBtn = document.querySelector(BTN_SEL);
-
-                    if (textarea && sendBtn) {
-                        commentDone = true;
-                        console.time("Kirim Komentar");
-                        if (nativeSetter) nativeSetter.call(textarea, commentToPost);
-                        else textarea.value = commentToPost;
-                        sendBtn.disabled = false;
-                        sendBtn.dispatchEvent(mDown);
-                        sendBtn.click();
-                        console.timeEnd("Kirim Komentar");
-                        console.timeEnd("Data Ditemukan Sampai Prosess");
-                        if (ToastProfile === "") {
-                            const toast = document.querySelector(".chrome-toast-profile") || document.querySelector(".toast-profile-selector");
-                            if (toast && toast.textContent) ToastProfile = toast.textContent.trim();
-                        }
-
-                        // Kirim status "Komentari" DULU sebelum handlePostSuccess agar langsung tercatat di /activity
-                        kirimDataKeLokal({
-                            "type": "Online",
-                            "profile": ToastProfile,
-                            "account": {
-                                [SCRIPT_NAME]: nama_FB_Global
-                            },
-                            "group": grouptToPost,
-                            "models": "Komentari",
-                            "pasar": pasar
-                        });
-
-                        Blockafter();
-                        window.focus();
-                        handlePostSuccess();
-                        if (myObservere) { myObservere.disconnect(); myObservere = null; }
-                        if (botObserver) botObserver.disconnect();
-
-                        return true;
-                    }
+                    trySubmitComment();
                 }
             });
             myObservere.observe(document.body, { childList: true, subtree: true });
@@ -1155,7 +1205,6 @@ window.initBabonLogic = function (namagroup19, Comment19, comment19) {
         "http://localhost:3001/api/data",
         "http://localhost:3001/api/data"
     ];
-    const REMOTE_MONITOR_FALLBACK_URL = "http://103.250.10.250:3001/api/data";
 
     function getToastProfile() {
         if (ToastProfile) return ToastProfile;
@@ -1209,13 +1258,9 @@ window.initBabonLogic = function (namagroup19, Comment19, comment19) {
                     }
                 });
 
-                // Kirim paralel ke localhost:3000 (PC 1) & localhost:3001 (PC 2) agar instan tanpa menunggu gagal berurutan
+                // Kirim paralel hanya ke localhost:3000 (PC 100) & localhost:3001 (PC 101) agar sinkron tanpa kebocoran antar-PC
                 Promise.all(LOCAL_MONITOR_URLS.map(u => postUrl(u))).then((results) => {
-                    if (results.some(Boolean)) {
-                        resolve(true);
-                    } else {
-                        postUrl(REMOTE_MONITOR_FALLBACK_URL).then(resolve);
-                    }
+                    resolve(results.some(Boolean));
                 });
             } catch (e) {
                 resolve(false);
@@ -1374,7 +1419,6 @@ window.initBabonLogic = function (namagroup19, Comment19, comment19) {
             tungguGroupAsync()
 
         ]);
-        initMasterObserver();
 
         // --- VALIDASI KETAT: Tunggu commentToPost benar-benar terisi sebelum lanjut ---
         if (!commentToPost) {
@@ -1401,20 +1445,18 @@ window.initBabonLogic = function (namagroup19, Comment19, comment19) {
         console.log("url adalah " + cekurlutama)
         // 1. Tunggu sampai document.body tersedia dan tidak dalam status 'loading'
         while (document.readyState === 'loading') {
-            await new Promise(r => setTimeout(r, 100));
+            await new Promise(r => setTimeout(r, 50));
         }
 
-        // 2. Berikan jeda tambahan (Safety Buffer) sekitar 1.5 detik
-        // Agar engine internal Facebook selesai melakukan binding event listener
-        await new Promise(r => setTimeout(r, 1500));
+        // Daftarkan BOTMODE() & komentari() DULU sebelum masterObserver agar selalu mendapat prioritas DOM mutasi pertama
+        BOTMODE();
+        komentari();
+        initMasterObserver();
+        MsgError(SCRIPT_NAME);
+
+        // 2. Berikan jeda singkat agar binding internal Facebook siap sebelum memulai refresh loop
+        await new Promise(r => setTimeout(r, 250));
         console.log("%c🚀 Memulai Trigger Awal (Refresh)...", "color: #00ff00; font-weight: bold;");
-
-        // 1. Heartbeat Interaction: Klik/Refresh berkala agar proses tetap hidup
-
-
-        BOTMODE(); // Trigger manual pertama kali
-        komentari()
-        MsgError(SCRIPT_NAME)
 
         const heartbeat = () => {
             // 1. Berhenti jika postingan ditemukan atau proses komentar sudah selesai
@@ -1442,16 +1484,15 @@ window.initBabonLogic = function (namagroup19, Comment19, comment19) {
             }
 
             if (Date.now() - now > 240000) {
-                refresh = 5000;
-                refreshNonUser = 5000;
+                refresh = 1200;
+                refreshNonUser = 1200;
             }
 
-            const nextRefreshDelay = () => refreshNonUser + Math.floor(Math.random() * 1400);
+            const nextRefreshDelay = () => refreshNonUser + Math.floor(Math.random() * 80);
 
             // 2. Deteksi Perubahan: Cukup bandingkan ID postingan teratas.
             // Karena setiap refresh ID akan berubah, ini cara tercepat untuk mendeteksi pembaruan data.
             const isUserPage = cekurlutama.includes("user");
-            const JumlahKontent = document.querySelectorAll('[data-tracking-duration-id]').length;
             if (isUserPage) {
                 // Metode User: Pantau atribut postingan (berubah saat Pull-to-Refresh)
                 const topPost1 = document.querySelector('[data-tracking-duration-id]');
@@ -1471,12 +1512,7 @@ window.initBabonLogic = function (namagroup19, Comment19, comment19) {
                 if (isUserPage) {
                     simulateHumanPullToRefresh();
                 } else {
-                    // HAPUS OBFUSCATE (unicode \u{f1953}, dsb) karena sangat rawan berubah.
-                    // Gunakan teks native yang selalu ada di FB Lite.
-                    const ikonTombolTarget = ['\u{f1953}', '\u{f3159}', 'URUTKAN'];
-                    ikonTombolTarget.forEach(ikon => {
-                        klikTombolByText(ikon);
-                    });
+                    klikTombolRefreshBatch(['\u{f1953}', '\u{f3159}', 'URUTKAN']);
                 }
             }
             setTimeout(heartbeat, nextRefreshDelay());
@@ -1544,15 +1580,33 @@ window.initBabonLogic = function (namagroup19, Comment19, comment19) {
         ToastProfile = "";
 
         // Kirim laporan Online awal secepatnya (termasuk di homepage m.facebook.com saat ganti sesi via Kiwi Extension)
-        // tanpa menunggu grouptToPost, agar http://103.250.10.250:3000/ langsung update nama akun!
+        // tanpa menunggu grouptToPost, agar http://103.250.10.250:3000/ langsung update nama akun / status Unknown saat logout!
+        let unknownReported = false;
+        const reportLogoutUnknown = (prof, reason) => {
+            if (!prof || unknownReported) return;
+            unknownReported = true;
+            nama_FB_Global = "Unknown";
+            console.log(`⚠️ Belum Login / Logout Terdeteksi (${reason}): Profile=${prof} | Akun=Unknown`);
+            kirimDataKeLokal({
+                "type": "Online",
+                "profile": prof,
+                "account": {
+                    [SCRIPT_NAME]: "Unknown"
+                }
+            });
+        };
+
         (async () => {
-            const deadline = Date.now() + 8000;
+            const startTime = Date.now();
+            const deadline = startTime + 12000;
             while (Date.now() < deadline) {
                 const curProfile = getToastProfile();
-                if (!nama_FB_Global || nama_FB_Global === "Unknown") {
+                const hasCUser = /(?:^|;\s*)c_user=\d+/.test(document.cookie);
+                if (hasCUser && (!nama_FB_Global || nama_FB_Global === "Unknown")) {
                     nama_FB_Global = await getFacebookName();
                 }
-                if (curProfile && nama_FB_Global && nama_FB_Global !== "Unknown") {
+                if (curProfile && hasCUser && nama_FB_Global && nama_FB_Global !== "Unknown") {
+                    unknownReported = false;
                     console.log(`✅ Online Awal Terkirim: Profile=${curProfile} | Akun=${nama_FB_Global}`);
                     kirimDataKeLokal({
                         "type": "Online",
@@ -1563,32 +1617,45 @@ window.initBabonLogic = function (namagroup19, Comment19, comment19) {
                     });
                     break;
                 }
-                const hasCUser = /(?:^|;\s*)c_user=\d+/.test(document.cookie);
-                const isLoginPage = location.pathname.toLowerCase().includes('/login') ||
-                    !!document.querySelector('input[name="email"], input[name="pass"]');
-                if (curProfile && !hasCUser && isLoginPage) {
-                    console.log(`⚠️ Belum Login Terdeteksi: Profile=${curProfile} | Akun=Unknown`);
-                    kirimDataKeLokal({
-                        "type": "Online",
-                        "profile": curProfile,
-                        "account": {
-                            [SCRIPT_NAME]: "Unknown"
-                        }
-                    });
+                const pathLow = location.pathname.toLowerCase();
+                const searchLow = location.search.toLowerCase();
+                const isLoginPage = pathLow.includes('/login') ||
+                    pathLow.includes('/unified/login') ||
+                    searchLow.includes('next=') ||
+                    !!document.querySelector('input[name="email"], input[name="pass"], input[name="m_login_email"], input[type="password"]');
+                if (curProfile && !hasCUser && (isLoginPage || (Date.now() - startTime >= 2500))) {
+                    reportLogoutUnknown(curProfile, isLoginPage ? "halaman login" : "tanpa cookie c_user");
                     break;
                 }
                 await new Promise(r => setTimeout(r, 700));
             }
         })();
 
+        // Pantau berkala jika akun tiba-tiba logout di tengah sesi (cookie c_user hilang)
+        setInterval(() => {
+            const curProfile = getToastProfile();
+            const hasCUser = /(?:^|;\s*)c_user=\d+/.test(document.cookie);
+            if (!hasCUser) {
+                if (curProfile) reportLogoutUnknown(curProfile, "sesi logout");
+            } else {
+                unknownReported = false;
+            }
+        }, 10000);
+
         var kiriminterval = setInterval(async () => {
             // Selalu coba cari ToastProfile & nama akun jika masih kosong/Unknown
-            getToastProfile();
+            const curProfile = getToastProfile();
+            const hasCUser = /(?:^|;\s*)c_user=\d+/.test(document.cookie);
+            if (!hasCUser) {
+                if (curProfile) reportLogoutUnknown(curProfile, "menunggu standby tanpa c_user");
+                return;
+            }
             if (!nama_FB_Global || nama_FB_Global === "Unknown") {
                 nama_FB_Global = await getFacebookName();
             }
 
             if (grouptToPost.length > 0 && ToastProfile !== "" && nama_FB_Global !== "Unknown") {
+                unknownReported = false;
                 console.log(`✅ Standby Siap & Terkirim: Profile=${ToastProfile} | Akun=${nama_FB_Global} | Grup=${grouptToPost}`);
                 kirimDataKeLokal({
                     "type": "Online",
@@ -1652,14 +1719,14 @@ window.initBabonLogic = function (namagroup19, Comment19, comment19) {
                 return;
             }
 
-            if (button && typeof button.click === 'function') {
-                const btnText = (button.textContent || '').toLowerCase();
-                if ((btnText.includes("gabung") || btnText.includes("join")) && !btnText.includes("batalkan")) {
-                    console.log('✅ Tombol Gabung Grup ditemukan, klik sekarang...');
-                    button.click();
-                    clearInterval(interval);
-                    return;
-                }
+           if (button && typeof button.click === 'function') {
+               const btnText = (button.textContent || '').toLowerCase();
+              if ((btnText.includes("gabung") || btnText.includes("join")) && !btnText.includes("batalkan")) {
+                console.log('✅ Tombol Gabung Grup ditemukan, klik sekarang...');
+                   button.click();
+                   clearInterval(interval);
+                  return;
+               }
             }
 
             if (attempts >= 10) {
