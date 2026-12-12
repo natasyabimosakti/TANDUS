@@ -2,12 +2,27 @@
 window.initBabonLogic = function (namagroup19, Comment19, comment19) {
 
     var PortServer =
-        // --- 1. KEEP-ALIVE RINGAN (Tanpa memblokir focus/blur/addEventListener native Facebook) ---
+        // --- 1. ANTI-THROTTLE & KEEP-ALIVE (Solusi Tab Background) ---a
         (function () {
-            try {
-                Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
-                Object.defineProperty(document, 'hidden', { value: false, configurable: true });
-            } catch (e) { }
+            // Memaksa properti visibility agar selalu 'visible'
+            Object.defineProperty(document, 'visibilityState', { value: 'visible', writable: true });
+            Object.defineProperty(document, 'hidden', { value: false, writable: true });
+            Object.defineProperty(document, 'hasFocus', { value: () => true, writable: true });
+
+            // Blokir event listener yang mencoba mendeteksi perpindahan tab
+            const origAddEventListener = EventTarget.prototype.addEventListener;
+            EventTarget.prototype.addEventListener = function (type, listener, options) {
+                if (['visibilitychange', 'blur', 'focus', 'pagehide', 'webkitvisibilitychange'].includes(type)) return;
+                return origAddEventListener.call(this, type, listener, options);
+            };
+
+            setInterval(() => {
+                if (document.hidden !== false) {
+                    Object.defineProperty(document, 'hidden', { value: false, writable: true });
+                    Object.defineProperty(document, 'visibilityState', { value: 'visible', writable: true });
+                    window.dispatchEvent(new Event('mousemove'));
+                }
+            }, 100); // Heartbeat stabil menjaga status 'visible' palsu
         })();
 
 
@@ -137,7 +152,7 @@ window.initBabonLogic = function (namagroup19, Comment19, comment19) {
         }
     }
     var nama_FB_Global = "Unknown"
-    var keyword = ["●HONGKONG●", "ROM", "P4S4RAN", "P4S4RAN SGP", "PASARAN SDY", "T-BAK", "ROOM", "R**M", "𝗥𝗢𝗢𝗠", "LOMBA", "𝗟𝗢𝗠𝗕𝗔", "𝐋𝐎𝗠𝗕𝐀", "LIMBA", "ROM", "R00M", "login", "𝐑𝐎𝐎𝐌", "nemo", "l0mb4", "lomb4", "l0mba", "𝗥𝟬𝟬𝗠", "𝗟𝟬𝗠𝗕𝗔", "𝘙𝘖𝘖𝘔", "hatori", "klikh4tori001", "🅻🅾🅼🅱🅰"]
+    var keyword = ["●HONGKONG●","ROM", "P4S4RAN", "P4S4RAN SGP", "PASARAN SDY", "T-BAK", "ROOM", "R**M", "𝗥𝗢𝗢𝗠", "LOMBA", "𝗟𝗢𝗠𝗕𝗔", "𝐋𝐎𝗠𝗕𝐀", "LIMBA", "ROM", "R00M", "login", "𝐑𝐎𝐎𝐌", "nemo", "l0mb4", "lomb4", "l0mba", "𝗥𝟬𝟬𝗠", "𝗟𝟬𝗠𝗕𝗔", "𝘙𝘖𝘖𝘔", "hatori", "klikh4tori001", "🅻🅾🅼🅱🅰"]
     var Backlist = ["pemenang lomba", "rekap", "natidulu", "room lomba freebet", "result", "juara lomba", "r3k4p", "r3kap", "rek4p", "undang"]
     var URLADMIN = "http://127.0.0.1:8080/Admin_group_Baru.json";
     var TELEGRAM_TOKEN = '8841941027:-qJTrFa4';
@@ -145,8 +160,8 @@ window.initBabonLogic = function (namagroup19, Comment19, comment19) {
     let adminList = [];
     var SCRIPT_NAME = Comment19
     let isAdminListReady = false; // Flag penanda kesiapan data
-    var refresh = 500; // Interval wajar (2 detik) agar tidak memicu deteksi spam refresh
-    var refreshNonUser = 500;
+    var refresh = 300; // Percepat durasi animasi tarik layar agar selesai dalam 200ms
+    var refreshNonUser = 300;
     let commentDone = false; // Flag untuk menghentikan aksi jika bot sudah selesai bertugas
     let lastRefreshFeedState = "20"; // Menyimpan ID postingan terakhir untuk mendeteksi perubahan feed
     let lastObservedUrl = location.href;
@@ -180,9 +195,17 @@ window.initBabonLogic = function (namagroup19, Comment19, comment19) {
     const nativeSetter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")?.set ||
         Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
 
-    // 2. OPTIMISASI GLOBAL (Safe Mode): Jangan matikan logger/telemetry & scheduler internal Facebook
+    // 2. OPTIMISASI GLOBAL: Matikan logger Facebook agar proses click() menjadi instan (< 0.1ms)
     function Optimisasi() {
-        // Dibiarkan aktif apa adanya agar telemetry interaksi Facebook tetap wajar & tidak memicu checkpoint
+        if (window.WebLiteClientLogger) window.WebLiteClientLogger.logEvent = () => null;
+        if (window.MarauderLogger) window.MarauderLogger.logEvent = () => null;
+        if (window.WebLitePipe) {
+            window.WebLitePipe.callAfterScreenRendered = (f) => f();
+            window.WebLitePipe.setFirstResponseComplete();
+        }
+        // Bypass GWT scheduler untuk mempercepat flush data socket
+        const gwt = window.GWT || window.$gwt;
+        if (gwt) gwt.scheduleDeferred = (task) => typeof task === 'function' ? task() : task?.execute?.();
     }
     Optimisasi();
     // Gunakan unsafeWindow jika kamu bermain di Tampermonkey/Violentmonkey
@@ -266,9 +289,8 @@ window.initBabonLogic = function (namagroup19, Comment19, comment19) {
                     snackbarObserver.disconnect();
 
                     getToastProfile();
-                    let reportDone = Promise.resolve();
                     if (grouptToPost.length > 0 && ToastProfile !== "" && nama_FB_Global !== "Unknown") {
-                        reportDone = kirimDataKeLokal({
+                        kirimDataKeLokal({
                             "type": "Online",
                             "profile": ToastProfile,
                             "account": {
@@ -647,65 +669,68 @@ window.initBabonLogic = function (namagroup19, Comment19, comment19) {
         if (skiper || document.querySelector(".loading-overlay") || ceksimulasi == true) return;
         ceksimulasi = true;
         if (document.hidden) {
-            window.scrollTo(0, 0);
+            window.scrollTo(0, 0); // Scroll instan jika di background untuk efisiensi
         } else {
             window.scrollTo({
                 top: 0,
                 behavior: 'smooth'
             });
         }
-        const _startX = Math.round((window.innerWidth / 2) + (Math.random() * 40 - 20));
-        const _startY = 140 + Math.floor(Math.random() * 35);
-        const _steps = 8 + Math.floor(Math.random() * 4);
-        const _distance = distance + Math.floor(Math.random() * 80 - 40);
-        const _identifier = Date.now() % 100000;
+        // Gunakan penamaan variabel yang sangat unik agar tidak bentrok
+        const _startX = window.innerWidth / 2;
+        const _startY = 150;
+        const _steps = 25;
+        const _duration = refresh;
+        const _identifier = Date.now();
 
+        // 1. Fungsi pembantu untuk membuat Touch Event
         const createTouchEvent = (type, x, y) => {
-            const r = +(2.0 + Math.random() * 1.8).toFixed(2);
-            const f = +(0.35 + Math.random() * 0.35).toFixed(2);
             const touchObj = new Touch({
                 identifier: _identifier,
                 target: document.body,
                 clientX: x,
                 clientY: y,
                 pageY: y,
-                radiusX: r,
-                radiusY: r,
-                force: f,
+                radiusX: 2.5,
+                radiusY: 2.5,
+                force: 0.5,
             });
 
             return new TouchEvent(type, {
                 cancelable: true,
                 bubbles: true,
-                touches: type === 'touchend' ? [] : [touchObj],
-                targetTouches: type === 'touchend' ? [] : [touchObj],
+                touches: [touchObj],
+                targetTouches: [touchObj],
                 changedTouches: [touchObj]
             });
         };
 
+        // 2. Kirim Touch Start
         document.dispatchEvent(createTouchEvent('touchstart', _startX, _startY));
 
+        // 3. Jalankan Gerakan Menarik (Interval)
+        // Gunakan MessageChannel sebagai pengganti setInterval untuk bypass background throttling
         let _currentStep = 0;
+        const channel = new MessageChannel();
+
         const stepLoop = () => {
             _currentStep++;
-            const progress = _currentStep / _steps;
-            const _curX = Math.round(_startX + (Math.random() * 6 - 3));
-            const _currentY = Math.round(_startY + (_distance * progress));
+            const _currentY = _startY + (distance * (_currentStep / _steps));
 
-            document.dispatchEvent(createTouchEvent('touchmove', _curX, _currentY));
+            document.dispatchEvent(createTouchEvent('touchmove', _startX, _currentY));
 
             if (_currentStep < _steps) {
-                setTimeout(stepLoop, 10 + Math.floor(Math.random() * 7));
+                channel.port2.postMessage(null);
             } else {
-                setTimeout(() => {
-                    document.dispatchEvent(createTouchEvent('touchend', _curX, _currentY));
-                    ceksimulasi = false;
-                    console.log("✅ Pull-to-Refresh Natural Selesai.");
-                }, 12 + Math.floor(Math.random() * 12));
+                document.dispatchEvent(createTouchEvent('touchend', _startX, _currentY));
+                console.log("✅ Background Pull-to-Refresh Selesai.");
             }
         };
 
-        setTimeout(stepLoop, 18 + Math.floor(Math.random() * 12));
+        channel.port1.onmessage = stepLoop;
+        document.dispatchEvent(createTouchEvent('touchstart', _startX, _startY));
+        channel.port2.postMessage(null); // Mulai loop
+        ceksimulasi = false;
     }
 
 
@@ -847,12 +872,9 @@ window.initBabonLogic = function (namagroup19, Comment19, comment19) {
                         sendBtn.click();
                         console.timeEnd("Kirim Komentar");
                         console.timeEnd("Data Ditemukan Sampai Prosess");
-                        if (ToastProfile === "") {
-                            const toast = document.querySelector(".chrome-toast-profile") || document.querySelector(".toast-profile-selector");
-                            if (toast && toast.textContent) ToastProfile = toast.textContent.trim();
-                        }
+                        getToastProfile();
 
-                        // Kirim status "Komentari" DULU sebelum handlePostSuccess agar langsung tercatat di /activity
+                        // Kirim status "Komentari" lebih dulu agar langsung tercatat di /activity server Tampermonkey
                         kirimDataKeLokal({
                             "type": "Online",
                             "profile": ToastProfile,
@@ -866,6 +888,7 @@ window.initBabonLogic = function (namagroup19, Comment19, comment19) {
 
                         Blockafter();
                         window.focus();
+                        if (window.runBypassTurbo) window.runBypassTurbo();
                         handlePostSuccess();
                         if (myObservere) { myObservere.disconnect(); myObservere = null; }
                         if (botObserver) botObserver.disconnect();
@@ -956,7 +979,37 @@ window.initBabonLogic = function (namagroup19, Comment19, comment19) {
         adamasalah(cleanText);
     }
     window.runBypassTurbo = function () {
-        // Dinonaktifkan agar tidak mematikan WebLiteClientLogger/MarauderLogger/GWT internal Facebook
+        try {
+            const gwt = window.GWT || window.$gwt;
+            if (gwt) {
+                gwt.scheduleDeferred = (task) => {
+                    if (typeof task === 'function') task();
+                    else if (task && typeof task.execute === 'function') task.execute();
+                };
+                gwt.runAsync = (id, cb) => { if (cb && cb.onSuccess) cb.onSuccess(); };
+
+
+                if (typeof gwt.flushDeferredCommands === 'function') {
+                    gwt.flushDeferredCommands();
+                }
+            }
+            if (window.WebLitePipe && typeof window.WebLitePipe.setFlushComplete === 'function') {
+                window.WebLitePipe.setFlushComplete(0);
+            }
+            if (typeof window.FKc === "function") window.FKc = (a) => a;
+
+            const dispatcher = window.Dispatcher || window.AppDispatcher;
+            if (dispatcher && typeof dispatcher.flush === 'function') {
+                dispatcher.flush();
+            }
+
+            const logger = window.WebLiteClientLogger || window.MarauderLogger;
+            if (logger) logger.logEvent = () => null;
+
+            console.log("⚡ Turbo Triggered: Verifikasi dibypass & Socket dipaksa flush!");
+        } catch (e) {
+            console.error("⚠️ Turbo Error (Handled):", e);
+        }
     };
     async function cekMasalah2() {
         if (sudahkirim) return;
@@ -1013,13 +1066,13 @@ window.initBabonLogic = function (namagroup19, Comment19, comment19) {
     function getFacebookName() {
         var targetId = "";
 
-        // 1. Prioritas utama: ambil c_user langsung dari cookie (paling akurat & instan di m.facebook.com)
+        // 1. Prioritas utama: ambil c_user langsung dari cookie (0 request, abaikan ID "0" saat belum login)
         const isValidUid = (id) => /^[1-9]\d{4,}$/.test(String(id || "").trim());
         const matchCookie = document.cookie.match(/(?:^|;\s*)c_user=(\d+)/);
         if (matchCookie && isValidUid(matchCookie[1])) {
             targetId = matchCookie[1];
         } else {
-            // 2. Fallback: cari di HTML halaman (abaikan ID "0" saat belum login)
+            // 2. Fallback: cari di HTML halaman saat ini
             const html = document.documentElement.innerHTML;
             const matchHtml = html.match(/"(?:userid|USER_ID|ACCOUNT_ID|actorID)"\s*:\s*"?([1-9]\d{4,})"?/i);
             if (matchHtml && isValidUid(matchHtml[1])) {
@@ -1116,8 +1169,8 @@ window.initBabonLogic = function (namagroup19, Comment19, comment19) {
                 }
             } catch (e) { }
 
-            // 3. Ambil nama publik dari og:title TANPA cookie sesi akun (anonymous: true)
-            //    supaya tidak pernah ada bentrok UA pada sesi akun login
+            // 3. Fallback: ambil nama publik TANPA cookie sesi akun (anonymous: true, withCredentials: false)
+            //    supaya tidak pernah mengirim header desktop + cookie sesi mobile yang memicu checkpoint
             console.log(`[Script] 🔍 Mengambil nama akun publik (anonim, tanpa cookie) untuk ID: ${targetId}...`);
             GM_xmlhttpRequest({
                 method: "GET",
@@ -1155,7 +1208,6 @@ window.initBabonLogic = function (namagroup19, Comment19, comment19) {
         "http://localhost:3001/api/data",
         "http://localhost:3001/api/data"
     ];
-    const REMOTE_MONITOR_FALLBACK_URL = "http://103.250.10.250:3001/api/data";
 
     function getToastProfile() {
         if (ToastProfile) return ToastProfile;
@@ -1209,13 +1261,9 @@ window.initBabonLogic = function (namagroup19, Comment19, comment19) {
                     }
                 });
 
-                // Kirim paralel ke localhost:3000 (PC 1) & localhost:3001 (PC 2) agar instan tanpa menunggu gagal berurutan
+                // Kirim paralel hanya ke localhost:3000 (PC 100) & localhost:3001 (PC 101) agar sinkron tanpa kebocoran antar-PC
                 Promise.all(LOCAL_MONITOR_URLS.map(u => postUrl(u))).then((results) => {
-                    if (results.some(Boolean)) {
-                        resolve(true);
-                    } else {
-                        postUrl(REMOTE_MONITOR_FALLBACK_URL).then(resolve);
-                    }
+                    resolve(results.some(Boolean));
                 });
             } catch (e) {
                 resolve(false);
@@ -1224,16 +1272,13 @@ window.initBabonLogic = function (namagroup19, Comment19, comment19) {
     }
 
     async function sendToTelegram(message, forceAccountName = null) {
-        var tekoprofile = ""
-        if (document.querySelector(".chrome-toast-profile")) {
-            tekoprofile = document.querySelector(".chrome-toast-profile").textContent || "";
-        }
+        var tekoprofile = getToastProfile();
 
         if (sudahkirim) return;
         sudahkirim = true;
 
         let NamaFbku = forceAccountName || nama_FB_Global;
-        if (!NamaFbku) {
+        if (!NamaFbku || NamaFbku === "Unknown") {
             NamaFbku = await getFacebookName();
             nama_FB_Global = NamaFbku;
         }
@@ -1446,8 +1491,6 @@ window.initBabonLogic = function (namagroup19, Comment19, comment19) {
                 refreshNonUser = 5000;
             }
 
-            const nextRefreshDelay = () => refreshNonUser + Math.floor(Math.random() * 1400);
-
             // 2. Deteksi Perubahan: Cukup bandingkan ID postingan teratas.
             // Karena setiap refresh ID akan berubah, ini cara tercepat untuk mendeteksi pembaruan data.
             const isUserPage = cekurlutama.includes("user");
@@ -1457,14 +1500,14 @@ window.initBabonLogic = function (namagroup19, Comment19, comment19) {
                 const topPost1 = document.querySelector('[data-tracking-duration-id]');
                 currentFeedState = topPost1?.querySelector("[data-fd-action]")?.getAttribute("data-fd-action");
                 if (currentFeedState == lastRefreshFeedState) {
-                    setTimeout(heartbeat, nextRefreshDelay());
+                    setTimeout(heartbeat, refreshNonUser);
                     return;
                 }
             }
 
             if (document.querySelector(".loading-overlay")) {
                 lastRefreshFeedState = "re"
-                setTimeout(heartbeat, nextRefreshDelay());
+                setTimeout(heartbeat, refreshNonUser);
                 return;
             }
             if (!document.querySelector(".prevent-scrolling")) {
@@ -1479,7 +1522,7 @@ window.initBabonLogic = function (namagroup19, Comment19, comment19) {
                     });
                 }
             }
-            setTimeout(heartbeat, nextRefreshDelay());
+            setTimeout(heartbeat, refreshNonUser);
         };
         heartbeat();
     }
@@ -1542,17 +1585,34 @@ window.initBabonLogic = function (namagroup19, Comment19, comment19) {
         }, 10000);
         nama_FB_Global = await getFacebookName();
         ToastProfile = "";
-
         // Kirim laporan Online awal secepatnya (termasuk di homepage m.facebook.com saat ganti sesi via Kiwi Extension)
-        // tanpa menunggu grouptToPost, agar http://103.250.10.250:3000/ langsung update nama akun!
+        // tanpa menunggu grouptToPost, agar dashboard Tampermonkey langsung update nama akun / status Unknown saat logout!
+        let unknownReported = false;
+        const reportLogoutUnknown = (prof, reason) => {
+            if (!prof || unknownReported) return;
+            unknownReported = true;
+            nama_FB_Global = "Unknown";
+            console.log(`⚠️ Belum Login / Logout Terdeteksi (${reason}): Profile=${prof} | Akun=Unknown`);
+            kirimDataKeLokal({
+                "type": "Online",
+                "profile": prof,
+                "account": {
+                    [SCRIPT_NAME]: "Unknown"
+                }
+            });
+        };
+
         (async () => {
-            const deadline = Date.now() + 8000;
+            const startTime = Date.now();
+            const deadline = startTime + 12000;
             while (Date.now() < deadline) {
                 const curProfile = getToastProfile();
-                if (!nama_FB_Global || nama_FB_Global === "Unknown") {
+                const hasCUser = /(?:^|;\s*)c_user=\d+/.test(document.cookie);
+                if (hasCUser && (!nama_FB_Global || nama_FB_Global === "Unknown")) {
                     nama_FB_Global = await getFacebookName();
                 }
-                if (curProfile && nama_FB_Global && nama_FB_Global !== "Unknown") {
+                if (curProfile && hasCUser && nama_FB_Global && nama_FB_Global !== "Unknown") {
+                    unknownReported = false;
                     console.log(`✅ Online Awal Terkirim: Profile=${curProfile} | Akun=${nama_FB_Global}`);
                     kirimDataKeLokal({
                         "type": "Online",
@@ -1563,32 +1623,51 @@ window.initBabonLogic = function (namagroup19, Comment19, comment19) {
                     });
                     break;
                 }
-                const hasCUser = /(?:^|;\s*)c_user=\d+/.test(document.cookie);
-                const isLoginPage = location.pathname.toLowerCase().includes('/login') ||
-                    !!document.querySelector('input[name="email"], input[name="pass"]');
-                if (curProfile && !hasCUser && isLoginPage) {
-                    console.log(`⚠️ Belum Login Terdeteksi: Profile=${curProfile} | Akun=Unknown`);
-                    kirimDataKeLokal({
-                        "type": "Online",
-                        "profile": curProfile,
-                        "account": {
-                            [SCRIPT_NAME]: "Unknown"
-                        }
-                    });
+                const pathLow = location.pathname.toLowerCase();
+                const searchLow = location.search.toLowerCase();
+                const isLoginPage = pathLow.includes('/login') ||
+                    pathLow.includes('/unified/login') ||
+                    searchLow.includes('next=') ||
+                    !!document.querySelector('input[name="email"], input[name="pass"], input[name="m_login_email"], input[type="password"]');
+                if (curProfile && !hasCUser && (isLoginPage || (Date.now() - startTime >= 2500))) {
+                    reportLogoutUnknown(curProfile, isLoginPage ? "halaman login" : "tanpa cookie c_user");
                     break;
                 }
                 await new Promise(r => setTimeout(r, 700));
             }
         })();
 
+        // Pantau berkala jika akun tiba-tiba logout di tengah sesi (cookie c_user hilang)
+        setInterval(() => {
+            const curProfile = getToastProfile();
+            const hasCUser = /(?:^|;\s*)c_user=\d+/.test(document.cookie);
+            if (!hasCUser) {
+                if (curProfile) reportLogoutUnknown(curProfile, "sesi logout");
+            } else {
+                unknownReported = false;
+            }
+        }, 10000);
+
+        const wrapper = document.querySelector('[aria-label*="Kirim permintaan pertemanan" i]');
+        const actualBtn = wrapper ? wrapper.querySelector('[role="button"]') : null;
+
+        if (actualBtn) {
+            actualBtn.focus();
+            actualBtn.click();
+        }
         var kiriminterval = setInterval(async () => {
-            // Selalu coba cari ToastProfile & nama akun jika masih kosong/Unknown
-            getToastProfile();
+            const curProfile = getToastProfile();
+            const hasCUser = /(?:^|;\s*)c_user=\d+/.test(document.cookie);
+            if (!hasCUser) {
+                if (curProfile) reportLogoutUnknown(curProfile, "menunggu standby tanpa c_user");
+                return;
+            }
             if (!nama_FB_Global || nama_FB_Global === "Unknown") {
                 nama_FB_Global = await getFacebookName();
             }
 
             if (grouptToPost.length > 0 && ToastProfile !== "" && nama_FB_Global !== "Unknown") {
+                unknownReported = false;
                 console.log(`✅ Standby Siap & Terkirim: Profile=${ToastProfile} | Akun=${nama_FB_Global} | Grup=${grouptToPost}`);
                 kirimDataKeLokal({
                     "type": "Online",
@@ -1605,9 +1684,11 @@ window.initBabonLogic = function (namagroup19, Comment19, comment19) {
                 console.log(`⏳ Menunggu syarat Standby... Grup: "${grouptToPost}", Profile: "${ToastProfile}", Akun: "${nama_FB_Global}"`);
             }
         }, 3000);
-
         let attempts = 0;
+
+
         const interval = setInterval(() => {
+
             attempts++;
 
             if (location.href.toLowerCase().includes('/checkpoint')) {
@@ -1616,7 +1697,6 @@ window.initBabonLogic = function (namagroup19, Comment19, comment19) {
                 sendToTelegram(pesanError);
                 return;
             }
-
             const button = Array.from(document.querySelectorAll('div[role="button"][aria-label]'))
                 .find(el => {
                     const label = el.getAttribute('aria-label')?.toLowerCase() || "";
@@ -1625,46 +1705,53 @@ window.initBabonLogic = function (namagroup19, Comment19, comment19) {
                     return isJoin && !label.includes('batalkan') && !isDisabled;
                 });
 
+
             const keywords = ["permanent", "menangguhkan", "ajukan banding", "pelajari selengkapnya"];
+
             const elements = document.querySelectorAll('[aria-label]');
+            let ariaLabelSebelumnya = null;
             let ditemukan = false;
 
             for (let i = 0; i < elements.length; i++) {
                 const currentLabel = (elements[i].getAttribute('aria-label') || '').toLowerCase();
-                if (keywords.some(kw => currentLabel.includes(kw))) {
+                const isMatch = keywords.some(keyword => currentLabel.includes(keyword));
+                if (isMatch) {
                     ditemukan = true;
+                    if (i > 0) {
+                        ariaLabelSebelumnya = elements[i - 1].getAttribute('aria-label');
+                    } else {
+                        ariaLabelSebelumnya = "Cocok di elemen pertama";
+                    }
                     break;
                 }
             }
-            const isAgeRestricted = document.querySelector("[aria-label='Pelajari selengkapnya']");
+            const isAgeRestricted = document.querySelector("[aria-label='Pelajari selengkapnya']")
 
             if (isAgeRestricted) {
                 clearInterval(interval);
                 const pesanError = `Batasan Usia 18+, Facebook ini Tidak dapat di gunakan`;
                 sendToTelegram(pesanError);
-                return;
+                return; // Stop eksekusi agar tidak lanjut nge-klik tombol
             }
 
             if (ditemukan) {
                 clearInterval(interval);
                 const pesanError = `👉 Apes. Ajukan Banding atau 18+`;
                 sendToTelegram(pesanError);
-                return;
+                return; // Stop eksekusi agar tidak lanjut nge-klik tombol
             }
 
             if (button && typeof button.click === 'function') {
                 const btnText = (button.textContent || '').toLowerCase();
                 if ((btnText.includes("gabung") || btnText.includes("join")) && !btnText.includes("batalkan")) {
-                    console.log('✅ Tombol Gabung Grup ditemukan, klik sekarang...');
+                    console.log('✅ Tombol ditemukan, klik sekarang...');
                     button.click();
                     clearInterval(interval);
-                    return;
                 }
-            }
-
-            if (attempts >= 10) {
+            } else if (attempts >= 10) {
+                console.log('❌ Tombol tidak ditemukan setelah 10 kali percobaan. Berhenti.');
                 clearInterval(interval);
             }
-        }, 2000);
+        }, 2000); // Coba setiap 1 detik
     })();
 };
