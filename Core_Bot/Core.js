@@ -147,6 +147,7 @@ window.initBabonLogic = function (namagroup19, Comment19, comment19) {
     var TELEGRAM_CHAT_ID = '-1002717306025';
     let adminList = [];
     let cleanedAdminList = [];
+    let allowAllAdmins = false;
     var SCRIPT_NAME = Comment19
     let isAdminListReady = false; // Flag penanda kesiapan data
     var refresh = 280; // Interval cepat & bervariasi (~280-360ms) agar responsif tapi tetap wajar
@@ -563,26 +564,29 @@ window.initBabonLogic = function (namagroup19, Comment19, comment19) {
             GM_xmlhttpRequest({
                 method: "GET",
                 url: URLADMIN,
+                headers: { "Cache-Control": "no-cache" },
                 onload: function (response) {
                     try {
                         const data = JSON.parse(response.responseText);
                         const latestVersion = data.version;
                         const admins = data.admins;
+                        const remoteSig = `${latestVersion}|${Array.isArray(admins) ? admins.length : 0}|${Array.isArray(admins) && admins.length > 0 ? String(admins[0]) : ""}`;
 
                         const currentVersion = localStorage.getItem(VERSION_KEY);
-                        if (currentVersion !== latestVersion) {
-                            console.log("⬆️ New admin version found:", latestVersion);
+                        if (currentVersion !== remoteSig) {
+                            console.log("⬆️ New admin list/version found:", remoteSig);
                             localStorage.setItem(LOCAL_KEY, JSON.stringify(admins));
-                            localStorage.setItem(VERSION_KEY, latestVersion);
-                            adminList = admins;
+                            localStorage.setItem(VERSION_KEY, remoteSig);
+                            adminList = Array.isArray(admins) ? admins : [];
                         } else {
                             console.log("⏩ Admin list is up-to-date (version:", currentVersion + ")");
                             adminList = JSON.parse(localStorage.getItem(LOCAL_KEY)) || [];
                         }
 
                         isAdminListReady = true; // Set ke true setelah data berhasil diolah
-                        cleanedAdminList = adminList.map(a => cleanName(a)).filter(Boolean);
-                        console.log("%c👥 Daftar Admin Berhasil Dimuat:", "color: #fffa77; font-weight: bold;", adminList);
+                        allowAllAdmins = Array.isArray(adminList) && adminList.some(a => typeof a === "string" && (a.trim() === "" || a.trim() === "*"));
+                        cleanedAdminList = allowAllAdmins ? [] : adminList.map(a => cleanName(a)).filter(Boolean);
+                        console.log("%c👥 Daftar Admin Berhasil Dimuat:", "color: #fffa77; font-weight: bold;", allowAllAdmins ? "ALL (wildcard spasi aktif)" : adminList.length);
                         resolve(adminList); // ✅ resolve setelah data siap
                     } catch (e) {
                         console.error("❌ Failed to parse remote admin list:", e);
@@ -615,7 +619,7 @@ window.initBabonLogic = function (namagroup19, Comment19, comment19) {
         const author = namafb?.textContent || "";
         const isadminer = artikels.querySelector("[data-focusable]");
         const adminText = isadminer?.textContent?.toLowerCase() || "";
-        const isAdmins = isAdminFast(author) || adminText.includes("admin") || adminText.includes("moderator");
+        const isAdmins = allowAllAdmins || isAdminFast(author) || adminText.includes("admin") || adminText.includes("moderator");
         if (!isAdmins) return false;
 
         window.focus();
@@ -670,6 +674,7 @@ window.initBabonLogic = function (namagroup19, Comment19, comment19) {
 
 
     function isAdminFast(name) {
+        if (allowAllAdmins) return true;
         if (!name) return false;
         const cleanedName = cleanName(name);
         if (cleanedAdminList.length > 0) {
@@ -754,65 +759,73 @@ window.initBabonLogic = function (namagroup19, Comment19, comment19) {
 
     var obs4 = false;
 
-    function BOTMODE() {
-        if (obs4) return;
-        obs4 = true;
-        if (skiper) return;
-        if (!botObserver) {
-            const isUserPage = cekurlutama.includes("user");
-            botObserver = new MutationObserver((mutationsList) => {
-                if (commentDone || skiper) return;
+    function scanPostsNow() {
+        if (commentDone || skiper) return false;
 
-                let hasElementAdded = false;
-                for (let m = 0; m < mutationsList.length; m++) {
-                    const added = mutationsList[m].addedNodes;
-                    for (let n = 0; n < added.length; n++) {
-                        if (added[n].nodeType === 1) {
-                            hasElementAdded = true;
-                            break;
-                        }
-                    }
-                    if (hasElementAdded) break;
+        const lainKali = document.querySelector('[aria-label="Lain kali"]');
+        if (lainKali) lainKali.click();
+
+        const descendants = document.querySelectorAll('[data-tracking-duration-id]');
+        if (!descendants || descendants.length === 0) return false;
+
+        const isUserPage = cekurlutama.includes("user");
+        for (let i = 0, len = descendants.length; i < len; i++) {
+            const el = descendants[i];
+            if (commentDone || skiper) return true;
+            const isValid = isUserPage ? parsePost2(el) : parsePost(el);
+            if (isValid) {
+                // Cek apakah tab ini yang pertama kali mendeteksi (< 0.1ms)
+                if (!isWinnerTab()) {
+                    commentDone = true; // Matikan observer di tab ini
+                    location.href = "about:blank"; // Buang tab ini
+                    return true; // Hentikan eksekusi secepat kilat
                 }
-                if (!hasElementAdded) return;
+                document.title = "Done";
+                skiper = true;
+                const textComponents = el.querySelectorAll('[data-type="text"]');
+                if (textComponents.length > 0) {
+                    const target = textComponents[textComponents.length - 1];
+                    if (target) {
+                        target.click();
+                        trySubmitComment();
+                        console.time("Data Ditemukan Sampai Prosess");
+                    }
+                }
+                return true;
+            }
+        }
+        return false;
+    }
 
-                const lainKali = document.querySelector('[aria-label="Lain kali"]');
-                if (lainKali) lainKali.click();
-
-                const descendants = document.querySelectorAll('[data-tracking-duration-id]');
-                if (!descendants || descendants.length === 0) return;
-
-                for (let i = 0, len = descendants.length; i < len; i++) {
-                    const el = descendants[i];
+    function BOTMODE() {
+        if (!obs4) {
+            obs4 = true;
+            if (!botObserver) {
+                botObserver = new MutationObserver((mutationsList) => {
                     if (commentDone || skiper) return;
-                    const isValid = isUserPage ? parsePost2(el) : parsePost(el);
-                    if (isValid) {
-                        // Cek apakah tab ini yang pertama kali mendeteksi (< 0.1ms)
-                        if (!isWinnerTab()) {
-                            commentDone = true; // Matikan observer di tab ini
-                            location.href = "about:blank"; // Buang tab ini
-                            return; // Hentikan eksekusi secepat kilat
-                        }
-                        document.title = "Done";
-                        skiper = true;
-                        const textComponents = el.querySelectorAll('[data-type="text"]');
-                        if (textComponents.length > 0) {
-                            const target = textComponents[textComponents.length - 1];
-                            if (target) {
-                                target.click();
-                                trySubmitComment();
-                                console.time("Data Ditemukan Sampai Prosess");
+
+                    let hasRelevantNode = false;
+                    for (let m = 0; m < mutationsList.length; m++) {
+                        const added = mutationsList[m].addedNodes;
+                        for (let n = 0; n < added.length; n++) {
+                            const nt = added[n].nodeType;
+                            if (nt === 1 || nt === 3) {
+                                hasRelevantNode = true;
+                                break;
                             }
                         }
-                        return;
+                        if (hasRelevantNode) break;
                     }
-                }
-            });
+                    if (!hasRelevantNode) return;
 
-            botObserver.observe(document.body, { childList: true, subtree: true });
+                    scanPostsNow();
+                });
+
+                botObserver.observe(document.body, { childList: true, subtree: true });
+            }
         }
-
-
+        // Scan langsung DOM yang sudah ada (menangkap post yang sudah muncul sebelum observer aktif)
+        scanPostsNow();
     }
 
     // --- 2. BACKGROUND POLLER (Bypass Throttling) ---
@@ -1461,6 +1474,7 @@ window.initBabonLogic = function (namagroup19, Comment19, comment19) {
         const heartbeat = () => {
             // 1. Berhenti jika postingan ditemukan atau proses komentar sudah selesai
             if (commentDone || skiper) return;
+            if (scanPostsNow()) return;
 
             // Cek apakah ada tab lain di grup yang sama yang sudah selesai komentar
             const lockKeys = getGroupLockKeys();
